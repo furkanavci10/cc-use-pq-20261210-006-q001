@@ -27,9 +27,21 @@ function validateOrigin(origin, cursor) {
     return;
   }
   if (Object.hasOwn(origin, 'firstMissing')) {
-    record(origin, ['firstMissing', 'lastMissing'], '缺采证据');
+    assert(Number.isSafeInteger(origin.firstMissing) && Number.isSafeInteger(origin.lastMissing),
+      '缺采证据');
     uint(origin.firstMissing, 1, cursor, '缺采起始序号');
     uint(origin.lastMissing, origin.firstMissing, cursor, '缺采终止序号');
+    if (Object.hasOwn(origin, 'attribution')) {
+      const attribution = origin.attribution;
+      assert(attribution && typeof attribution === 'object' && !Array.isArray(attribution),
+        '半写槽归属证据');
+      record(attribution, ['sequence', 'port', 'tick', 'file', 'line'], '独立观测归属');
+      uint(attribution.sequence, 1, cursor, '归属槽序号');
+      uint(attribution.port, 1, 32, '归属枪口编号');
+      uint(attribution.tick, 0, MAX_TICK, '归属观测时刻');
+      assert(typeof attribution.file === 'string' && attribution.file.length <= 80
+        && Number.isSafeInteger(attribution.line) && attribution.line >= 1, '归属来件引用');
+    }
   } else {
     record(origin, ['sequence', 'file', 'offset', 'tick'], '控制器帧证据');
     uint(origin.sequence, 1, cursor, '帧序号');
@@ -107,7 +119,9 @@ function validateCoverage(coverage, end) {
   let lastUpper = 0;
   let missing = 0;
   for (const gap of coverage.gaps) {
-    record(gap, ['first', 'last', 'from', 'until', 'previous'], '覆盖缺口');
+    assert(gap && typeof gap === 'object' && !Array.isArray(gap)
+      && ['first', 'last', 'from', 'until', 'previous'].every((key) => Object.hasOwn(gap, key)),
+      '覆盖缺口字段');
     uint(gap.first, lastGap ? lastGap + 2 : 1, coverage.cursor, '缺采起序');
     uint(gap.last, gap.first, coverage.cursor, '缺采终序');
     uint(gap.from, lastUpper, coverage.captureTick, '缺采时间下界');
@@ -117,6 +131,22 @@ function validateCoverage(coverage, end) {
     } else {
       uint(gap.until, gap.from, coverage.captureTick, '缺采时间上界');
       assert(gap.last < coverage.cursor, '缺采后应有可见帧');
+    }
+    if (Object.hasOwn(gap, 'scope')) {
+      assert(gap.scope === 'ports' && Array.isArray(gap.ports) && gap.ports.length > 0
+        && Array.isArray(gap.witnesses)
+        && gap.witnesses.length === gap.last - gap.first + 1, '缺口作用域与归属观测');
+      for (const witness of gap.witnesses) {
+        record(witness, ['sequence', 'port', 'tick', 'file', 'line'], '缺口归属观测');
+        uint(witness.sequence, gap.first, gap.last, '归属槽序号');
+        uint(witness.port, 1, 32, '归属枪口编号');
+        uint(witness.tick, gap.from, gap.until ?? coverage.captureTick, '归属观测时刻');
+        assert(typeof witness.file === 'string' && witness.file.length <= 80
+          && Number.isSafeInteger(witness.line) && witness.line >= 1, '归属观测来件');
+      }
+      const scopePort = gap.ports[0];
+      assert(gap.ports.every((port) => port === scopePort)
+        && gap.witnesses.every((witness) => witness.port === scopePort), '缺口作用域枪口不一致');
     }
     lastUpper = gap.until ?? gap.from;
     lastGap = gap.last;
@@ -143,9 +173,34 @@ function validateCoverage(coverage, end) {
   }
 }
 
+function validateObservations(observations, cursor) {
+  record(observations, ['file', 'sha256', 'records', 'retries', 'attributions',
+    'corroborations', 'conflicts'], '独立观测汇总');
+  assert(observations.file === null || (typeof observations.file === 'string'
+    && observations.file.length <= 80), '独立观测来件名');
+  assert(observations.sha256 === null || hash(observations.sha256), '独立观测摘要');
+  uint(observations.records, 0, 8192, '独立观测条数');
+  uint(observations.retries, 0, 8192, '独立观测重复条数');
+  for (const witness of observations.attributions) {
+    record(witness, ['sequence', 'port', 'tick', 'file', 'line'], '生效归属');
+    uint(witness.sequence, 1, cursor, '归属槽序号');
+    uint(witness.port, 1, 32, '归属枪口编号');
+    uint(witness.tick, 0, MAX_TICK, '归属观测时刻');
+    assert(typeof witness.file === 'string' && witness.file.length <= 80
+      && Number.isSafeInteger(witness.line) && witness.line >= 1, '归属观测引用');
+  }
+  for (const conflict of observations.conflicts) {
+    record(conflict, ['sequence', 'reason', 'candidates'], '归属冲突');
+    uint(conflict.sequence, 1, cursor, '冲突槽序号');
+    assert(conflict.reason === 'attribution-conflict' && Array.isArray(conflict.candidates)
+      && conflict.candidates.length > 1, '归属冲突候选');
+  }
+}
+
 function validateGateway(gateway) {
-  record(gateway, ['sha256', 'requests', 'received', 'retries', 'rejected', 'ignored', 'pending'],
+  record(gateway, ['file', 'sha256', 'requests', 'received', 'retries', 'rejected', 'ignored', 'pending'],
     '报告中的发布渠道');
+  assert(typeof gateway.file === 'string' && gateway.file.length <= 80, '发布回执文件名');
   uint(gateway.requests, 0, 8192, '发布请求数');
   uint(gateway.received, 0, gateway.requests, '回执数');
   uint(gateway.retries, 0, 8192 - gateway.received - gateway.requests, '重试数');
@@ -157,15 +212,16 @@ function validateGateway(gateway) {
 
 export function validateReport(report) {
   record(report, ['schema', 'station', 'boot', 'period', 'policy', 'manifestSha256', 'coverage',
-    'gateway', 'connectorSummary', 'ports'], '复盘内容');
+    'observations', 'gateway', 'connectorSummary', 'ports'], '复盘内容');
   assert(report.schema === 1 && hash(report.manifestSha256), '报告版本或来件摘要');
   id(report.station, '场站');
   uint(report.boot, 1, MAX_TICK, '报告启动代际');
   const { from, to } = report.period;
   uint(from, 0, MAX_TICK - 1, '报告起点');
   uint(to, from + 1, MAX_TICK, '报告终点');
-  const { coverage, gateway, ports } = report;
+  const { coverage, observations, gateway, ports } = report;
   validateCoverage(coverage, to);
+  validateObservations(observations, coverage.cursor);
   validateGateway(gateway);
   assert(Array.isArray(ports) && ports.length > 0 && ports.length <= 32, '报告枪口数量');
   let index = 0;

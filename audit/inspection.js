@@ -4,10 +4,11 @@ import { readGateway } from '../gateway/receipts.js';
 import { publicTimelines } from '../gateway/visibility.js';
 import { replayStation } from '../station/service-state.js';
 import { connectorTotals, durations, mismatchEpisodes, reconcile, seek } from './reconcile.js';
+import { observationsSummary } from '../recorder/observations.js';
 
 export async function inspectBundle(directory) {
   const { root, manifest, manifestHash } = await loadManifest(directory);
-  const { events, coverage } = await readRecorder(root, manifest);
+  const { events, coverage, observations } = await readRecorder(root, manifest);
   const { origins, ports: observed } = replayStation(events, manifest);
   const gateway = await readGateway(root, manifest, origins);
   const visible = publicTimelines(gateway.publications, manifest.ports, manifest.period);
@@ -28,7 +29,8 @@ export async function inspectBundle(directory) {
     policy: manifest.policy,
     manifestSha256: manifestHash,
     coverage,
-    gateway: { sha256: gateway.sha256, ...gateway.diagnostics },
+    observations: observationsSummary(observations),
+    gateway: { file: manifest.gateway.file, sha256: gateway.sha256, ...gateway.diagnostics },
     connectorSummary: connectorTotals(ports),
     ports,
   };

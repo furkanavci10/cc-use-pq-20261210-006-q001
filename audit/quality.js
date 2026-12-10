@@ -3,7 +3,7 @@ import { classifications } from './reconcile.js';
 const NEEDS_CHECK = new Set(['unconfirmed-free', 'site-unknown', 'both-unknown',
   'platform-unknown']);
 
-function criteria(row) {
+export function taskCategory(row) {
   if (row.classification === 'false-free') return 'dispatch';
   if (row.classification === 'hidden-free') return 'publish';
   if (row.classification === 'wrong-restriction') return 'refresh';
@@ -11,7 +11,7 @@ function criteria(row) {
   return null;
 }
 
-function detail(row) {
+export function taskDetail(row) {
   if (row.classification === 'platform-unknown') return 'publication-unconfirmed';
   if (row.classification === 'both-unknown') return 'controller-and-publication-unconfirmed';
   return row.site.reason;
@@ -61,7 +61,7 @@ export function qualityWindow(report, connector, from, to) {
       const end = Math.min(to, row.to);
       if (start >= end) continue;
       accumulate(row, end - start, metrics);
-      const category = criteria(row);
+      const category = taskCategory(row);
       if (category) {
         tasks.push({
           port: port.id,
@@ -69,7 +69,7 @@ export function qualityWindow(report, connector, from, to) {
           from: start,
           to: end,
           category,
-          reason: detail(row),
+          reason: taskDetail(row),
           receipt: row.platform.receipt?.id ?? null,
           evidence: row.site.evidence,
         });

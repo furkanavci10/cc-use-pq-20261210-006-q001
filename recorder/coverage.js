@@ -1,5 +1,6 @@
 import { MAX_FILE, readDeclared } from './contract.js';
 import { readSnapshot } from './ring.js';
+import { readObservations } from './observations.js';
 
 function equivalent(left, right) {
   const keys = ['tick', 'port', 'bits', 'fault', 'availableAmps', 'session', 'meterWatts'];
@@ -35,7 +36,30 @@ function assemble(snapshots) {
   return { records, order, diagnostics, duplicates };
 }
 
-function gapsAndReplay(order, cursor) {
+function scopeForGap(first, last, attributions) {
+  if (!attributions || attributions.size === 0) {
+    return null;
+  }
+  const witnesses = [];
+  for (let sequence = first; sequence <= last; sequence += 1) {
+    const witness = attributions.get(sequence);
+    if (witness) {
+      witnesses.push(witness);
+    }
+  }
+  // 连续缺口中的每个槽序都必须有一致归属，才能把缺口缩小到具体枪；
+  // 部分归属或归属不一致时维持全枪待核（attributions 中已剔除冲突项）。
+  if (witnesses.length !== last - first + 1) {
+    return null;
+  }
+  const port = witnesses[0].port;
+  if (!witnesses.every((witness) => witness.port === port)) {
+    return null;
+  }
+  return { scope: 'ports', ports: [port], witnesses };
+}
+
+function gapsAndReplay(order, cursor, attributions) {
   const events = [];
   const gaps = [];
   let sequence = 1;
@@ -50,6 +74,10 @@ function gapsAndReplay(order, cursor) {
       until,
       previous: prior,
     };
+    const scope = scopeForGap(gap.first, gap.last, attributions);
+    if (scope) {
+      Object.assign(gap, scope);
+    }
     gaps.push(gap);
     events.push(gap);
   }
@@ -89,10 +117,21 @@ export async function readRecorder(root, manifest) {
   if (last.captureTick < manifest.period.to) {
     throw new Error('最后一次环快照早于复盘时段终点');
   }
-  const { events, gaps } = gapsAndReplay(order, last.cursor);
+  const observations = await readObservations(root, manifest, last.cursor, ports, records);
+  const { events, gaps } = gapsAndReplay(order, last.cursor, observations.attributions);
+  for (const gap of gaps) {
+    if (gap.scope !== 'ports') continue;
+    const upper = gap.until ?? last.captureTick;
+    for (const witness of gap.witnesses) {
+      if (witness.tick < gap.from || witness.tick > upper) {
+        throw new Error(`独立观测时刻超出槽序 ${witness.sequence} 的缺口时间范围`);
+      }
+    }
+  }
   return {
     events,
     records,
+    observations,
     coverage: {
       cursor: last.cursor,
       captureTick: last.captureTick,

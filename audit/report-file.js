@@ -26,7 +26,7 @@ export async function readReport(filename, expected) {
   return sealed;
 }
 
-async function writeOnce(file, data) {
+export async function writeOnce(file, data) {
   const directory = dirname(file);
   const stage = join(directory, `.pending-${randomUUID()}`);
   const handle = await open(stage, 'wx', 0o600);

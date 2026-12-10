@@ -8,6 +8,11 @@ const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const FILE = /^[a-z0-9][a-z0-9_.-]{0,79}$/;
 const HASH = /^[a-f0-9]{64}$/;
 
+export const MANIFEST_KEYS = ['schema', 'station', 'boot', 'period', 'ports', 'snapshots', 'gateway', 'policy'];
+// 独立观测侧车的清单键名：规范名 observations，另接受两个历史/设备侧别名。
+export const OBSERVATION_KEYS = ['observations', 'witnesses', 'independent'];
+const MANIFEST_ALLOWED_KEYS = new Set([...MANIFEST_KEYS, ...OBSERVATION_KEYS]);
+
 export const MAX_TICK = 0xffffffff;
 export const MAX_PORTS = 32;
 export const MAX_FILE = 2 * 1024 * 1024;
@@ -104,7 +109,19 @@ function descriptor(object, context, files) {
 }
 
 export function parseManifest(value) {
-  record(value, ['schema', 'station', 'boot', 'period', 'ports', 'snapshots', 'gateway', 'policy'], '场站采集声明');
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('场站采集声明必须是对象');
+  }
+  for (const key of MANIFEST_KEYS) {
+    if (!Object.hasOwn(value, key)) {
+      throw new Error('场站采集声明字段不符合协议');
+    }
+  }
+  for (const key of Object.keys(value)) {
+    if (!MANIFEST_ALLOWED_KEYS.has(key)) {
+      throw new Error(`场站采集声明含未知字段 ${key}`);
+    }
+  }
   if (value.schema !== 1) {
     throw new Error('不支持的场站采集声明版本');
   }
@@ -137,6 +154,14 @@ export function parseManifest(value) {
     descriptor(snapshot, '环快照', files);
   }
   descriptor(value.gateway, '发布回执', files);
+  const observationDescriptor = OBSERVATION_KEYS.map((key) => [key, value[key]])
+    .filter(([, candidate]) => candidate !== undefined);
+  if (observationDescriptor.length > 1) {
+    throw new Error('独立观测材料不得在声明中以多个键重复登记');
+  }
+  if (observationDescriptor.length === 1) {
+    descriptor(observationDescriptor[0][1], '独立观测', files);
+  }
   record(value.policy, ['maxSilence', 'idleConfirm', 'publicLifetime'], '服务策略');
   uint(value.policy.maxSilence, 2, 60000, '最长采样间隔');
   uint(value.policy.idleConfirm, 1, value.policy.maxSilence - 1, '空闲确认时长');

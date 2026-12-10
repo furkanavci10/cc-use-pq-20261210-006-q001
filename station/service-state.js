@@ -107,6 +107,30 @@ export class PortTimeline {
     this.#resetCandidate();
   }
 
+  // 独立观测把缺口槽序归属到本枪时，只在该观测时刻起对本枪维持待核；
+  // 其他枪的既有状态证明不被这个槽位打断。
+  scopedGap(gap) {
+    const witness = gap.witnesses?.[0];
+    const at = witness ? witness.tick : gap.from;
+    this.#flush(at);
+    this.#replace(at, {
+      state: 'unknown',
+      reason: 'controller-gap',
+      evidence: {
+        firstMissing: gap.first,
+        lastMissing: gap.last,
+        attribution: witness ? {
+          sequence: witness.sequence,
+          port: witness.port,
+          tick: witness.tick,
+          file: witness.file,
+          line: witness.line,
+        } : null,
+      },
+    });
+    this.#resetCandidate();
+  }
+
   finish() {
     this.#flush(this.period.to);
     this.#emit(this.period.to);
@@ -122,8 +146,14 @@ export function replayStation(events, manifest) {
   for (const event of events) {
     if (event.kind === 'gap') {
       if (event.from >= to) break;
-      for (const port of ports.values()) {
-        port.gap(event);
+      if (event.scope === 'ports') {
+        for (const index of event.ports) {
+          ports.get(index)?.scopedGap(event);
+        }
+      } else {
+        for (const port of ports.values()) {
+          port.gap(event);
+        }
       }
     } else {
       if (event.tick >= to) break;

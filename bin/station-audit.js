@@ -4,6 +4,7 @@ import { publishReport, readReport, verifyReport } from '../audit/report-file.js
 import { qualityWindow } from '../audit/quality.js';
 import { tracePoint } from '../audit/trace.js';
 import { parseVisits, reviewVisits } from '../station/visits.js';
+import { publishDispatchVoucher, verifyDispatchVoucher } from '../audit/dispatch.js';
 import { MAX_GATEWAY, readLocal } from '../recorder/contract.js';
 
 const HELP = [
@@ -15,6 +16,8 @@ const HELP = [
   '  verify <报告路径> <采集包目录> [预期摘要]',
   '  quality <报告路径> <ac|dc|all> <起点> <终点>',
   '  visits <报告路径> <到场 NDJSON 路径>',
+  '  dispatch <报告路径> <枪口标识> <凭证路径> [原采集包目录] [材料包目录]',
+  '  voucher-check <凭证路径> [关联材料目录或材料包目录]',
 ].join('\n');
 
 function ordinal(value) {
@@ -39,6 +42,7 @@ const commands = {
         station: full.station,
         period: full.period,
         controller: full.coverage,
+        observations: full.observations,
         gateway: full.gateway,
         connectorSummary: full.connectorSummary,
       };
@@ -77,7 +81,44 @@ const commands = {
     sizes: [2, 3],
     invoke: ([report, root, expected]) => verifyReport(report, root, expected),
   },
+  dispatch: {
+    sizes: [3, 4, 5],
+    async invoke([report, port, voucher, packageDir, bundleDir]) {
+      const saved = await readReport(report);
+      return publishDispatchVoucher(voucher, saved, port, packageDir, bundleDir);
+    },
+  },
+  'voucher-check': {
+    sizes: [1, 2],
+    invoke: ([voucher, materials]) => verifyDispatchVoucher(voucher, materials),
+  },
+  // `voucher` 是两用入口：1~2 参按凭证复查，3~5 参按单枪派工开具。
+  voucher: {
+    sizes: [1, 2, 3, 4, 5],
+    async invoke(args) {
+      if (args.length <= 2) {
+        const [voucher, materials] = args;
+        return verifyDispatchVoucher(voucher, materials);
+      }
+      const [report, port, voucher, packageDir, bundleDir] = args;
+      const saved = await readReport(report);
+      return publishDispatchVoucher(voucher, saved, port, packageDir, bundleDir);
+    },
+  },
 };
+
+for (const [alias, target] of [
+  ['check-voucher', 'voucher-check'],
+  ['verify-voucher', 'voucher-check'],
+  ['voucher-verify', 'voucher-check'],
+  ['review-voucher', 'voucher-check'],
+  ['dispatch-order', 'dispatch'],
+  ['work-order', 'dispatch'],
+  ['workorder', 'dispatch'],
+  ['order', 'dispatch'],
+]) {
+  commands[alias] = commands[target];
+}
 
 export async function main(argv, out = process.stdout, err = process.stderr) {
   const [name, ...args] = argv;
